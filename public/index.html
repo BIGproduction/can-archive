@@ -218,6 +218,7 @@ form.stack label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
   <div class="bar"><a class="link" id="bBack" href="#">← All brands</a><h2 id="bTitle"></h2></div>
   <form class="six filters" id="bf" onsubmit="return false">
     <input id="bq" type="search" placeholder="Search by name">
+    <select id="bname"><option value="">Name</option></select>
     <select id="bcountry"><option value="">Countries</option></select>
     <select id="bvolume"><option value="">Volume</option></select>
     <select id="byear"><option value="">Year</option></select>
@@ -506,7 +507,8 @@ const pre = () => scope ? scope + '/' : '';
 async function showBrand(brand) {
   currentBrand = brand;
   show('brandPage'); $('#bTitle').textContent = brand; $('#sFolders').innerHTML = '';
-  $('#bBack').href = '#' + (scope || ''); $('#bBack').textContent = scope ? '← Back' : '← All brands';
+  const single = meta.brands.length === 1; // один бренд: страница бренда и есть главная
+  $('#bBack').href = '#' + (scope && !single ? scope : ''); $('#bBack').textContent = scope ? '← Back' : '← All brands'; $('#bBack').hidden = single && !scope;
   $('#bf').hidden = !!scope; $('#bf').reset(); $('#bresults').hidden = true; $('#sFolders').hidden = false;
   if (scope && !me) { $('#sFolders').innerHTML = '<div class="empty">Log in to see this page.</div>'; return; }
   if (!scope) loadBrandFilters(brand);
@@ -523,6 +525,7 @@ async function loadBrandFilters(brand) {
   try {
     const m = await api('/api/cans?meta=1&brand=' + encodeURIComponent(brand));
     if (currentBrand !== brand) return;
+    $('#bname').innerHTML = opts([...(m.names || [])].sort(coll.compare), 'Name');
     $('#bcountry').innerHTML = opts(m.countries, 'Countries');
     $('#bvolume').innerHTML = opts(m.volumes, 'Volume', v => v + ' ml');
     $('#byear').innerHTML = opts(m.years, 'Year');
@@ -531,7 +534,7 @@ async function loadBrandFilters(brand) {
 }
 function brandSearch() {
   const p = new URLSearchParams();
-  for (const [k, id] of [['q', 'bq'], ['country', 'bcountry'], ['volume', 'bvolume'], ['year', 'byear'], ['features', 'bfeatures']]) {
+  for (const [k, id] of [['q', 'bq'], ['name', 'bname'], ['country', 'bcountry'], ['volume', 'bvolume'], ['year', 'byear'], ['features', 'bfeatures']]) {
     const v = $('#' + id).value.trim(); if (v) p.set(k, v);
   }
   const searching = p.toString() !== '';
@@ -575,12 +578,12 @@ function route() {
   if (reorder) setReorder(false);
   if (dupMode) setDup(false);
   if (folMode) setFol(false);
-  $('#ordBtn').disabled = !(t === 'b' || t === 's') || !!scope;
   if (t === 'b' && v) showBrand(decodeURIComponent(v));
   else if (t === 's' && v) showSeries(+v);
-  else if (scope) showScope();
+  else if (scope) meta.brands.length === 1 ? showBrand(meta.brands[0]) : showScope();
   else if (t === 'map') showMap();
-  else showHome();
+  else meta.brands.length === 1 ? showBrand(meta.brands[0]) : showHome();
+  $('#ordBtn').disabled = !!scope || ($('#brandPage').hidden && $('#seriesPage').hidden);
   window.scrollTo(0, 0);
 }
 
