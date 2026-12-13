@@ -1,5 +1,5 @@
 // Worker: каталог (/api/cans), регистрация и вход, публикация банок, фото из R2 (/img/...)
-const BRANDS = ['Monster', 'Red Bull', 'Coca-Cola', 'Pepsi', 'Schweppes', 'Fanta'];
+const BRANDS = ['Coca-Cola']; // остальные бренды убраны (были: Monster, Red Bull, Pepsi, Schweppes, Fanta)
 const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_FILE = 8 * 1024 * 1024;
 const enc = new TextEncoder();
@@ -77,7 +77,7 @@ async function cans(q, env, request) {
   if (q.get('meta') && q.get('brand')) {
     const b = q.get('brand');
     const col = async (c, order) => (await env.DB.prepare(`SELECT DISTINCT ${c} AS v FROM cans WHERE brand = ? AND ${c} IS NOT NULL ORDER BY ${order}`).bind(b).all()).results.map(r => r.v);
-    return json({ countries: (await env.DB.prepare('SELECT MIN(j.value) AS v FROM cans c, json_each(c.countries) j WHERE c.brand = ? GROUP BY lower(j.value) ORDER BY 1').bind(b).all()).results.map(r => r.v), volumes: await col('volume', '1'), years: await col('year', '1 DESC'), features: (await env.DB.prepare('SELECT MIN(j.value) AS v FROM cans c, json_each(c.feature_list) j WHERE c.brand = ? GROUP BY lower(j.value) ORDER BY 1').bind(b).all()).results.map(r => r.v) });
+    return json({ countries: (await env.DB.prepare('SELECT MIN(j.value) AS v FROM cans c, json_each(c.countries) j WHERE c.brand = ? GROUP BY lower(j.value) ORDER BY 1').bind(b).all()).results.map(r => r.v), names: (await env.DB.prepare('SELECT MIN(name) AS v FROM cans WHERE brand = ? GROUP BY lower(name) ORDER BY 1').bind(b).all()).results.map(r => r.v), volumes: await col('volume', '1'), years: await col('year', '1 DESC'), features: (await env.DB.prepare('SELECT MIN(j.value) AS v FROM cans c, json_each(c.feature_list) j WHERE c.brand = ? GROUP BY lower(j.value) ORDER BY 1').bind(b).all()).results.map(r => r.v) });
   }
   if (q.get('meta')) {
     const c = await env.DB.prepare('SELECT brand, COUNT(*) n FROM cans GROUP BY brand').all();
@@ -101,6 +101,7 @@ async function cans(q, env, request) {
   }
   const where = [], args = [];
   if (q.get('brand')) { where.push('brand = ?'); args.push(q.get('brand')); }
+  if (q.get('name')) { where.push('c.name = ? COLLATE NOCASE'); args.push(q.get('name')); }
   if (q.get('country')) { where.push('EXISTS (SELECT 1 FROM json_each(c.countries) j WHERE j.value = ? COLLATE NOCASE)'); args.push(q.get('country')); }
   if (q.get('features')) { where.push('EXISTS (SELECT 1 FROM json_each(c.feature_list) j WHERE j.value = ? COLLATE NOCASE)'); args.push(q.get('features')); }
   for (const k of ['volume', 'year', 'series_id']) if (q.get(k)) { where.push(`${k} = ?`); args.push(Number(q.get(k))); }
@@ -443,6 +444,34 @@ async function seriesEdit(request, env) {
   return json({ ok: true });
 }
 
+// ОДНОРАЗОВАЯ очистка: удаляет банки, папки и файлы всех брендов, кроме указанного. Только владелец.
+// По умолчанию только считает (dry); для удаления нужны dry:false и confirm:'DELETE'.
+async function purgeOtherBrands(request, env) {
+  const u = await currentUser(request, env);
+  if (!u) return json(NEED_LOGIN, 401);
+  if (u.role !== 'owner') return json({ error: 'Only the owner can do this' }, 403);
+  if (!env.PHOTOS) return json({ error: 'Photo storage is not connected' }, 501);
+  const { keep, dry, confirm } = await request.json().catch(() => ({}));
+  if (!BRANDS.includes(keep)) return json({ error: 'Unknown brand to keep' }, 400);
+  const gone = await env.DB.prepare('SELECT id, photo, cover FROM cans WHERE brand <> ?').bind(keep).all();
+  const goneSeries = await env.DB.prepare('SELECT id, icon FROM series WHERE brand <> ?').bind(keep).all();
+  const kept = await env.DB.prepare('SELECT photo, cover FROM cans WHERE brand = ?').bind(keep).all();
+  const keptSeries = await env.DB.prepare('SELECT icon FROM series WHERE brand = ?').bind(keep).all();
+  const protectedKeys = new Set([...kept.results.flatMap(c => [c.photo, c.cover]), ...keptSeries.results.map(x => x.icon)].filter(Boolean));
+  const keys = new Set();
+  for (const c of gone.results) for (const k of [c.photo, c.cover]) if (k && !protectedKeys.has(k)) keys.add(k);
+  for (const x of goneSeries.results) if (x.icon && !protectedKeys.has(x.icon)) keys.add(x.icon);
+  const report = { cans: gone.results.length, series: goneSeries.results.length, files: keys.size, kept_cans: kept.results.length };
+  if (dry !== false) return json({ dry: true, ...report });
+  if (confirm !== 'DELETE') return json({ error: 'Type DELETE to confirm' }, 400);
+  const all = [...keys];
+  for (let i = 0; i < all.length; i += 500) await env.PHOTOS.delete(all.slice(i, i + 500));
+  await env.DB.prepare('DELETE FROM user_cans WHERE can_id IN (SELECT id FROM cans WHERE brand <> ?)').bind(keep).run();
+  await env.DB.prepare('DELETE FROM cans WHERE brand <> ?').bind(keep).run();
+  await env.DB.prepare('DELETE FROM series WHERE brand <> ?').bind(keep).run();
+  return json({ dry: false, ...report });
+}
+
 async function image(env, key) {
   if (!key || key.includes('..')) return new Response('Bad request', { status: 400 });
   const o = await env.PHOTOS.get(key);
@@ -462,6 +491,7 @@ async function handle(request, env) {
     if (p === '/api/collection') return m === 'POST' ? collectionSet(request, env) : collectionGet(request, env);
     if (p === '/api/can-edit' && m === 'POST') return editCan(request, env);
     if (p === '/api/series-edit' && m === 'POST') return seriesEdit(request, env);
+    if (p === '/api/purge-other-brands' && m === 'POST') return purgeOtherBrands(request, env);
     if (p === '/api/series') return m === 'POST' ? seriesCreate(request, env) : seriesList(url.searchParams, env, request);
     if (p === '/api/order' && m === 'POST') return orderSet(request, env);
     if (p === '/api/me') { const u = await currentUser(request, env); return json({ nick: u ? u.nick : null, role: u ? u.role || null : null }); }
