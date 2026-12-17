@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BIG_archive</title>
 <style>
-:root{--bg:#e8ecef;--card:#f7f9fa;--ink:#0f1b24;--mut:#5d6b76;--ac:#2457ff;--bd:#cfd6db}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10171d;--card:#18222b;--ink:#e9eef2;--mut:#8b99a4;--ac:#6f93ff;--bd:#2b3945}}
-:root[data-theme="dark"]{--bg:#10171d;--card:#18222b;--ink:#e9eef2;--mut:#8b99a4;--ac:#6f93ff;--bd:#2b3945}
+:root{--bg:#e8ecef;--card:#f7f9fa;--ink:#0f1b24;--mut:#5d6b76;--ac:#2457ff;--btn:#3d99fb;--bd:#cfd6db}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10171d;--card:#18222b;--ink:#e9eef2;--mut:#8b99a4;--ac:#6f93ff;--btn:#6f93ff;--bd:#2b3945}}
+:root[data-theme="dark"]{--bg:#10171d;--card:#18222b;--ink:#e9eef2;--mut:#8b99a4;--ac:#6f93ff;--btn:#6f93ff;--bd:#2b3945}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,sans-serif}
 header{padding:20px 16px 8px;display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline}
@@ -22,7 +22,7 @@ input,select,textarea,button{font:inherit;color:var(--ink);background:var(--card
 button{cursor:pointer}
 .primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600;padding:10px 20px}
 .sq{width:44px;height:44px;padding:0;display:grid;place-items:center}
-#serBtn{background:var(--ac);border-color:var(--ac);color:#fff}
+#serBtn,#pubBtn{background:var(--btn);border-color:var(--btn);color:#fff}
 .sq svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .six{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:8px 16px}
@@ -336,7 +336,7 @@ form.stack label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
   <button class="close" data-close>Close</button>
   <form class="stack" id="serForm">
     <h2 style="margin:0">New flavor/series folder</h2>
-    <label>Brand<select id="sBrand" required></select></label>
+    <label id="sBrandWrap">Brand<select id="sBrand" required></select></label>
     <label id="sParentWrap" hidden>Put inside folder (optional)<select id="sParent"></select></label>
     <label>Folder name<input id="sName" required maxlength="60"></label>
     <div class="err" id="sErr"></div>
@@ -348,7 +348,7 @@ form.stack label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
   <button class="close" data-close>Close</button>
   <form class="stack" id="pubForm">
     <h2 style="margin:0" id="pubTitle">Publish a can</h2>
-    <label>Brand<select name="brand" id="pBrand" required></select></label>
+    <label id="pBrandWrap">Brand<select name="brand" id="pBrand" required></select></label>
     <label id="pSerWrap" hidden>Flavor / series<select name="series_id" id="pSeries" required></select>
       <span class="hint" id="pHint"></span></label>
     <label>Name<input name="name" required maxlength="120"></label>
@@ -419,8 +419,10 @@ async function loadMeta() {
   fill('#features', opts(meta.features || [], 'Features'));
   $('#featuresList').innerHTML = (meta.features || []).map(v => `<option value="${esc(v)}">`).join('');
   $('#countries').innerHTML = meta.countries.map(v => `<option value="${esc(v)}">`).join('');
-  $('#pBrand').innerHTML = opts(meta.brands, 'Select a brand');
-  $('#sBrand').innerHTML = opts(meta.brands, 'Select a brand');
+  const one = meta.brands.length === 1; // один бренд: выбор бренда в окнах добавления не нужен
+  $('#pBrand').innerHTML = opts(meta.brands, one ? '' : 'Select a brand');
+  $('#sBrand').innerHTML = opts(meta.brands, one ? '' : 'Select a brand');
+  $('#pBrandWrap').hidden = one; $('#sBrandWrap').hidden = one;
   $('#folders').innerHTML = meta.brands.map(b => brandTile(b)).join('');
 }
 
@@ -623,7 +625,8 @@ $('#authDlg').addEventListener('close', () => { afterAuth = null; });
 $('#serBtn').onclick = () => needAuth(async () => {
   $('#sErr').textContent = '';
   const here = (!$('#brandPage').hidden || !$('#seriesPage').hidden) && !scope && currentBrand;
-  if (here) { $('#sBrand').value = currentBrand; $('#sParentWrap').hidden = false; await loadParentOpts(currentBrand, !$('#seriesPage').hidden ? currentSeries : null); }
+  const b = meta.brands.length === 1 ? meta.brands[0] : (here ? currentBrand : null);
+  if (b) { $('#sBrand').value = b; $('#sParentWrap').hidden = false; await loadParentOpts(b, !$('#seriesPage').hidden && !scope ? currentSeries : null); }
   else $('#sParentWrap').hidden = true;
   $('#serDlg').showModal();
 });
@@ -642,7 +645,13 @@ $('#serForm').onsubmit = async e => {
 };
 
 // ---------- публикация ----------
-$('#pubBtn').onclick = () => needAuth(() => { $('#pErr').textContent = ''; $('#pSerWrap').hidden = true; $('#pubDlg').showModal(); });
+$('#pubBtn').onclick = () => needAuth(() => {
+  $('#pErr').textContent = '';
+  const one = meta.brands.length === 1;
+  $('#pSerWrap').hidden = !one;
+  if (one) { $('#pBrand').value = meta.brands[0]; loadSeriesOpts(meta.brands[0]); }
+  $('#pubDlg').showModal();
+});
 // ---------- флаги: название страны -> код -> картинка флага (jsDelivr, flag-icons) ----------
 const FLAG_URL = 'https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/flags/4x3/';
 const FLAG_ALIASES = {usa: 'us', america: 'us', uk: 'gb', 'great britain': 'gb', britain: 'gb', england: 'gb-eng', scotland: 'gb-sct', wales: 'gb-wls',
